@@ -1,0 +1,64 @@
+name: Deploy to Oracle Cloud
+
+# Redeploys the app on the Oracle VM after every change to main.
+# Pushes made by the "Update latest race" Action do not trigger push workflows, so it is listed separately.
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: ["Update latest race"]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-oracle
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      HOST: ${{ secrets.ORACLE_HOST }}
+      SSH_USER: ${{ secrets.ORACLE_USER || 'ubuntu' }}
+    steps:
+      - name: Check secrets
+        id: check
+        run: |
+          if [ -z "$HOST" ]; then
+            echo "ORACLE_HOST is not set; skipping deploy. See 'Deploy' in README.md."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up SSH
+        if: steps.check.outputs.skip != 'true'
+        env:
+          KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_oracle
+          chmod 600 ~/.ssh/id_oracle
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Pull and restart
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          ssh -i ~/.ssh/id_oracle "$SSH_USER@$HOST" 'set -e
+            cd /opt/f1tracker
+            git fetch --quiet origin main
+            git reset --quiet --hard origin/main
+            sudo docker compose -f deploy/oracle/compose.yaml up -d --build
+            sudo docker image prune -f >/dev/null'
+
+      - name: Check the app answers
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          for i in $(seq 1 20); do
+            if ssh -i ~/.ssh/id_oracle "$SSH_USER@$HOST" \
+                 'sudo docker compose -f /opt/f1tracker/deploy/oracle/compose.yaml exec -T app python -c "import urllib.request as u;print(u.urlopen(\"http://localhost:8000/health\").read().decode())"'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "The app did not answer /health within 100 seconds."
+          exit 1
