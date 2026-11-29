@@ -2,9 +2,7 @@
 
 A full-stack Formula 1 race tracker in Python. It shows timing, a track map, race control messages, weather, lap-time charts, standings and the calendar. It has three data sources, so it keeps working when one of them is locked.
 
-Demo: https://f1-race-tracking-app.onrender.com
-
-> The demo runs on a free instance that sleeps when idle, so the first load can take up to a minute. A badge in the header says **Live**, **Finished** or **Waiting for session**, because outside a session the page shows the last state F1 sent.
+> A badge in the header says **Live**, **Finished** or **Waiting for session**, because outside a session the page shows the last state F1 sent.
 
 ## Features
 
@@ -101,14 +99,46 @@ pytest tests
 
 ## Deploy
 
-The repo includes a `Dockerfile` that reads the `PORT` variable, so it runs on Render, Railway and similar hosts.
+The app runs on an Oracle Cloud VM (Always Free works) with Docker. [Caddy](https://caddyserver.com) sits in front of it and gets an HTTPS certificate automatically. Everything for this is in [`deploy/oracle/`](deploy/oracle/).
 
-**Render (free tier):**
-1. New Web Service, connect the repo, language **Docker**, instance type **Free**.
-2. Health check path `/health`.
-3. Environment variable `SOURCE=f1stream`.
+### 1. Create the VM (Oracle Cloud console)
 
-Keep a single instance. State lives in memory, and free instances have no disk, so lap history resets on every restart.
+1. **Compute → Instances → Create instance.** Image **Ubuntu 24.04**. Shape **VM.Standard.A1.Flex** (Ampere, 1 OCPU / 6 GB is plenty) or **VM.Standard.E2.1.Micro** if A1 has no capacity.
+2. Under **Add SSH keys**, upload your public key or download the generated private key. Keep the private key; the deploy Action needs it.
+3. Make sure **Assign a public IPv4 address** is on, then create the instance and note its public IP.
+4. Open the instance's subnet → its **security list** → **Add ingress rules**: source `0.0.0.0/0`, TCP, destination ports `80,443`.
+
+### 2. Install the app on the VM
+
+```bash
+ssh -i <private-key> ubuntu@<public-ip>
+curl -fsSL https://raw.githubusercontent.com/ksbn/F1-race-tracking-app/main/deploy/oracle/setup.sh | bash
+```
+
+The script installs Docker, opens ports 80 and 443 in the VM's own firewall (Oracle's Ubuntu image blocks them even when the security list allows them), clones the repo to `/opt/f1tracker` and starts the stack. It prints the address, by default `https://<public-ip>.sslip.io`, which needs no domain of your own. To use your own domain, point its A record at the VM and run the script with `DOMAIN=f1.example.com` in front of `bash`.
+
+App settings live in `/opt/f1tracker/deploy/oracle/.env` on the VM (see [`.env.example`](deploy/oracle/.env.example)); the default is `SOURCE=f1stream`. After editing it, run `sudo docker compose -f /opt/f1tracker/deploy/oracle/compose.yaml up -d`.
+
+### 3. Deploy automatically from GitHub
+
+The **Deploy to Oracle Cloud** Action ([`.github/workflows/deploy-oracle.yml`](.github/workflows/deploy-oracle.yml)) redeploys after every push to `main` and after each **Update latest race** run. Add these under **Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+|---|---|
+| `ORACLE_HOST` | The VM's public IP |
+| `ORACLE_SSH_KEY` | The full private key, including the `BEGIN` and `END` lines |
+| `ORACLE_USER` | Optional, defaults to `ubuntu` |
+
+Until `ORACLE_HOST` is set the Action skips the deploy. Lap history is kept in a Docker volume, so it survives restarts and redeploys. Keep a single instance, because state lives in memory.
+
+Useful commands on the VM:
+
+```bash
+sudo docker compose -f /opt/f1tracker/deploy/oracle/compose.yaml logs -f     # logs
+sudo docker compose -f /opt/f1tracker/deploy/oracle/compose.yaml restart app # restart
+```
+
+The plain `Dockerfile` also reads the `PORT` variable, so the app still runs on hosts like Railway.
 
 ## Limitations
 

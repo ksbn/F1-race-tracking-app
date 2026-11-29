@@ -1,0 +1,35 @@
+# Production stack for an Oracle Cloud VM: the app behind Caddy, which gets an HTTPS certificate automatically.
+# Started by deploy/oracle/setup.sh and by the "Deploy to Oracle Cloud" GitHub Action.
+name: f1tracker
+
+services:
+  app:
+    build: ../..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_PATH: /data/f1.db
+    volumes:
+      - f1data:/data  # lap history survives restarts and redeploys
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    depends_on:
+      - app
+    env_file: .env  # provides DOMAIN
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data  # certificates; keep them so Let's Encrypt is not asked again on every deploy
+      - caddy_config:/config
+
+volumes:
+  f1data:
+  caddy_data:
+  caddy_config:
