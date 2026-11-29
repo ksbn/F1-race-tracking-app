@@ -1,4 +1,4 @@
-import asyncio, base64, json, logging, time, urllib.parse, zlib
+import asyncio, base64, json, logging, os, time, urllib.parse, zlib
 
 import httpx
 
@@ -7,6 +7,9 @@ HEADERS = {"User-Agent": "BestHTTP", "Accept-Encoding": "gzip,identity"}
 TOPICS = ["Heartbeat", "WeatherData", "TrackStatus", "SessionStatus", "DriverList", "RaceControlMessages",
           "SessionInfo", "LapCount", "TimingData", "TimingAppData", "Position.z"]
 log = logging.getLogger("f1stream")
+# Optional SOCKS proxy for the F1 connection only, e.g. socks5://172.30.0.1:1080 (the home relay).
+# F1 refuses connections from cloud servers, so on a cloud VM the stream goes out through a home connection.
+PROXY = os.getenv("F1_PROXY") or None
 
 
 def norm(v):  # lists become {"0": ..} so partial updates (keyed by index) can be merged
@@ -144,12 +147,13 @@ async def stream(feed, push):
     delay = 2
     while True:
         try:
-            async with httpx.AsyncClient(headers=HEADERS, timeout=15) as c:
+            async with httpx.AsyncClient(headers=HEADERS, timeout=15, proxy=PROXY) as c:
                 r = await c.post(f"{BASE}/negotiate", params={"negotiateVersion": 1})
                 r.raise_for_status()
                 url = f"wss://livetiming.formula1.com/signalrcore?id={urllib.parse.quote(r.json()['connectionToken'])}"
                 cookie = "; ".join(f"{k}={v}" for k, v in c.cookies.items())
-            async with websockets.connect(url, additional_headers={**HEADERS, "Cookie": cookie}) as ws:
+            async with websockets.connect(url, additional_headers={**HEADERS, "Cookie": cookie},
+                                          **({"proxy": PROXY} if PROXY else {})) as ws:
                 await ws.send(json.dumps({"protocol": "json", "version": 1}) + "\x1e")
                 await ws.recv()
                 await ws.send(json.dumps({"arguments": [TOPICS], "invocationId": "1", "target": "Subscribe", "type": 1}) + "\x1e")
@@ -182,7 +186,8 @@ async def stream(feed, push):
             raise
         except Exception as e:
             log.warning("F1 stream problem (%s: %s); retrying in %ss", type(e).__name__, e, delay)
-            await push(status=f"F1 live stream unavailable ({type(e).__name__}); retrying")
+            hint = "; check that the home relay is running" if PROXY else ""
+            await push(status=f"F1 live stream unavailable ({type(e).__name__}); retrying{hint}")
         await asyncio.sleep(delay)
         delay = min(delay * 2, 60)
 

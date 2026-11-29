@@ -1,5 +1,5 @@
 fastapi==0.115.*
 uvicorn[standard]==0.32.*
-httpx==0.27.*
-websockets>=14,<16
-websockets>=14,<16
+httpx[socks]==0.27.*
+websockets>=15,<16
+python-socks[asyncio]>=2.4,<3

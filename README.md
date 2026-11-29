@@ -18,7 +18,7 @@ A full-stack Formula 1 race tracker in Python. It shows timing, a track map, rac
 
 | Source | How to enable | Notes |
 |---|---|---|
-| F1 live timing stream (**experimental**) | `SOURCE=f1stream` | Free, no key. Unofficial and undocumented. It can break without notice, and F1's terms of use for a public site have not been checked. |
+| F1 live timing stream (**experimental**) | `SOURCE=f1stream` | Free, no key. Unofficial and undocumented. It can break without notice, and F1's terms of use for a public site have not been checked. F1 refuses connections from cloud servers (403), so a cloud deployment needs the [home relay](#4-home-relay-for-the-f1-stream). |
 | OpenF1 | default | Historical data is free. Live data needs a paid account. While a session is live, the free API is locked. |
 | Snapshot replay | `USE_SNAPSHOT=1` or automatic fallback | Replays the bundled `snapshot.json.gz`. No network needed. |
 
@@ -74,6 +74,7 @@ The **Update latest race** GitHub Action (`.github/workflows/update-latest-race.
 | `REPLAY_SPEED` | `5` | Replay speed multiplier |
 | `REPLAY_FINAL` | none | Freeze the replay at the end of the race |
 | `POLL_SECONDS` | `4` | Seconds between OpenF1 polls. Use 20 or more to avoid 429 errors. |
+| `F1_PROXY` | none | SOCKS proxy for the F1 stream only, e.g. `socks5://172.30.0.1:1080` (the home relay) |
 | `OPENF1_TOKEN` | none | Optional OpenF1 token for real-time data |
 | `DB_PATH` | `f1.db` | SQLite file location. Falls back to `/tmp` if not writable. |
 
@@ -140,9 +141,32 @@ sudo docker compose -f /opt/f1tracker/deploy/oracle/compose.yaml restart app # r
 
 The plain `Dockerfile` also reads the `PORT` variable, so the app still runs on hosts like Railway.
 
+### 4. Home relay for the F1 stream
+
+F1 answers `403 Forbidden` to cloud servers, including Oracle's. The home relay sends only the F1 traffic through a computer at home: that computer keeps an SSH tunnel open to the VM, and the app uses the tunnel as a SOCKS proxy (`F1_PROXY`). Visitors still connect to the VM directly.
+
+On a Mac at home, after `setup.sh` has run on the VM:
+
+```bash
+bash deploy/home-relay/install-macos.sh <public-ip> <private-key> opc
+```
+
+The script:
+- creates a separate key, `~/.ssh/f1tracker_relay`, which the VM allows to open only this tunnel (no commands, no other ports)
+- sets `SOURCE=f1stream` and `F1_PROXY` in the VM's `.env` and restarts the app
+- installs a LaunchAgent that keeps the tunnel open, starts it at login and reconnects after sleep or network changes
+
+Live timing works while that Mac is awake and online. In **System Settings → Battery** (or **Energy**), allow it to stay awake on power when the display is off. The relay log is `~/Library/Logs/f1tracker-relay.log`; `bash deploy/home-relay/uninstall-macos.sh` removes it.
+
+On an always-on Linux machine (for example a Raspberry Pi), create the key and authorize it the same way the script does, then keep this command running with systemd:
+
+```bash
+ssh -N -i ~/.ssh/f1tracker_relay -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R 172.30.0.1:1080 opc@<public-ip>
+```
+
 ## Limitations
 
-- The F1 live stream is unofficial and untested during a live race weekend. Its field names follow open-source projects and may need fixes.
+- The F1 live stream is unofficial and untested during a live race weekend. On a cloud server it only works while the home relay is online. Its field names follow open-source projects and may need fixes.
 - Real-time OpenF1 data needs a paid account, and its free API locks while a session is live.
 - Snapshots from Jolpica have no tyres, weather, race control or track map, and their gaps are derived from lap times.
 - The replay clock is shared by all viewers and restarts when the app restarts.

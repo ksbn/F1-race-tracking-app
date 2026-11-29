@@ -29,6 +29,15 @@ services:
       - caddy_data:/data  # certificates; keep them so Let's Encrypt is not asked again on every deploy
       - caddy_config:/config
 
+networks:
+  default:
+    # Fixed addresses so the home relay tunnel can listen on the gateway (172.30.0.1) where the app reaches it.
+    # Keep in sync with RELAY_SUBNET in up.sh and setup.sh.
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1
+
 volumes:
   f1data:
   caddy_data:
