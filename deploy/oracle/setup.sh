@@ -18,15 +18,18 @@ case "${ID:-}" in
 esac
 echo "==> Detected ${PRETTY_NAME:-$ID}"
 
-echo "==> Adding swap if the VM has none"
+echo "==> Adding swap if the VM has less than 2 GB"
 # The Always Free E2.1.Micro has 1 GB of memory; 2 GB of swap keeps dnf/apt and the Docker build from running out of it.
-if [ -z "$(swapon --show)" ]; then
-  sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+# Some Oracle images already have a small swap, so check the total, not just whether any exists.
+swap_kb="$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)"
+if [ "${swap_kb:-0}" -lt 1900000 ] && ! swapon --show=NAME --noheadings | grep -qx /swapfile; then
+  [ -f /swapfile ] || sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
   sudo chmod 600 /swapfile
   sudo mkswap /swapfile >/dev/null
   sudo swapon /swapfile
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
 fi
+free -h | sed -n '1,3p'
 
 if [ "$OS" = debian ]; then
   export DEBIAN_FRONTEND=noninteractive
@@ -52,8 +55,26 @@ if [ "$OS" = debian ]; then
     sudo netfilter-persistent save >/dev/null
   fi
 else
+  # dnf loads metadata for every enabled repository; Oracle's images enable many, which is more than
+  # 1 GB of memory can hold. Only BaseOS and AppStream (plus Docker's repository) are needed here.
+  major="${VERSION_ID%%.*}"
+  if [ "$ID" = ol ]; then
+    DNF_REPOS="--disablerepo=* --enablerepo=ol${major}_baseos_latest,ol${major}_appstream"
+  else
+    DNF_REPOS=""
+  fi
+  # The Oracle Cloud Agent also uses a lot of memory; pause it while packages install.
+  if systemctl is-active --quiet oracle-cloud-agent 2>/dev/null; then
+    sudo systemctl stop oracle-cloud-agent
+    trap 'sudo systemctl start oracle-cloud-agent' EXIT
+  fi
+
   echo "==> Installing packages"
-  sudo dnf install -y -q git dnf-plugins-core  # curl is preinstalled (curl-minimal) >/dev/null
+  # curl is preinstalled (curl-minimal)
+  if ! command -v git >/dev/null || ! dnf config-manager --help >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    sudo dnf install -y -q $DNF_REPOS git dnf-plugins-core >/dev/null
+  fi
 
   echo "==> Opening ports 80 and 443 in the VM firewall"
   # Oracle Linux images run firewalld with only SSH open, even when the VCN security list allows the port.
@@ -70,8 +91,10 @@ if ! command -v docker >/dev/null; then
   else
     # get.docker.com does not support Oracle Linux; Docker's CentOS repository works for it
     sudo dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
-    sudo dnf remove -y -q podman buildah runc >/dev/null 2>&1 || true  # conflict with docker-ce if present
-    sudo dnf install -y -q docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
+    # shellcheck disable=SC2086
+    sudo dnf remove -y -q $DNF_REPOS podman buildah runc >/dev/null 2>&1 || true  # conflict with docker-ce if present
+    # shellcheck disable=SC2086
+    sudo dnf install -y -q ${DNF_REPOS:+$DNF_REPOS,docker-ce-stable} docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
   fi
 fi
 sudo systemctl enable --now docker
