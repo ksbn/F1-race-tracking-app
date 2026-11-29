@@ -33,6 +33,16 @@ if [ "$changed" = 1 ]; then
   sudo netfilter-persistent save >/dev/null
 fi
 
+echo "==> Adding swap if the VM has none"
+# The Always Free E2.1.Micro has 1 GB of memory; 2 GB of swap keeps the Docker build from running out of it.
+if [ -z "$(swapon --show)" ]; then
+  sudo fallocate -l 2G /swapfile
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile >/dev/null
+  sudo swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+
 echo "==> Installing Docker"
 if ! command -v docker >/dev/null; then
   curl -fsSL https://get.docker.com | sudo sh >/dev/null
