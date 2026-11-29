@@ -78,7 +78,7 @@ echo "==> Turning on the F1 stream through the relay on the VM"
 admin "cd $STACK &&
   sed -i -e '/^#* *SOURCE=/d' -e '/^#* *F1_PROXY=/d' .env &&
   printf 'SOURCE=f1stream\nF1_PROXY=socks5://$LISTEN\n' >> .env &&
-  sudo docker compose -f compose.yaml up -d app >/dev/null 2>&1"
+  sudo docker compose -f compose.yaml up -d app 2>&1 | tail -5; exit \${PIPESTATUS[0]}" || { echo "Could not update the app on the VM (see the lines above)." >&2; exit 1; }
 
 echo "==> Waiting for the app to connect to F1 through the relay"
 for _ in $(seq 1 12); do
