@@ -103,7 +103,7 @@ The app runs on an Oracle Cloud VM (Always Free works) with Docker. [Caddy](http
 
 ### 1. Create the VM (Oracle Cloud console)
 
-1. **Compute → Instances → Create instance.** Image **Ubuntu 24.04**. Shape **VM.Standard.A1.Flex** (Ampere, 1 OCPU / 6 GB is plenty) or **VM.Standard.E2.1.Micro** if A1 has no capacity.
+1. **Compute → Instances → Create instance.** Image **Ubuntu 24.04** or **Oracle Linux 9** (the default). Shape **VM.Standard.A1.Flex** (Ampere, 1 OCPU / 6 GB is plenty) or **VM.Standard.E2.1.Micro** if A1 has no capacity.
 2. Under **Add SSH keys**, upload your public key or download the generated private key. Keep the private key; the deploy Action needs it.
 3. Make sure **Assign a public IPv4 address** is on, then create the instance and note its public IP.
 4. Open the instance's subnet → its **security list** → **Add ingress rules**: source `0.0.0.0/0`, TCP, destination ports `80,443`.
@@ -111,11 +111,11 @@ The app runs on an Oracle Cloud VM (Always Free works) with Docker. [Caddy](http
 ### 2. Install the app on the VM
 
 ```bash
-ssh -i <private-key> ubuntu@<public-ip>
+ssh -i <private-key> ubuntu@<public-ip>   # on Oracle Linux the user is opc
 curl -fsSL https://raw.githubusercontent.com/ksbn/F1-race-tracking-app/main/deploy/oracle/setup.sh | bash
 ```
 
-The script installs Docker, opens ports 80 and 443 in the VM's own firewall (Oracle's Ubuntu image blocks them even when the security list allows them), clones the repo to `/opt/f1tracker` and starts the stack. It prints the address, by default `https://<public-ip>.sslip.io`, which needs no domain of your own. To use your own domain, point its A record at the VM and run the script with `DOMAIN=f1.example.com` in front of `bash`.
+The script installs Docker, opens ports 80 and 443 in the VM's own firewall (Oracle's images block them even when the security list allows them), adds 2 GB of swap if there is none, clones the repo to `/opt/f1tracker` and starts the stack. It prints the address, by default `https://<public-ip>.sslip.io`, which needs no domain of your own. To use your own domain, point its A record at the VM and run the script with `DOMAIN=f1.example.com` in front of `bash`.
 
 App settings live in `/opt/f1tracker/deploy/oracle/.env` on the VM (see [`.env.example`](deploy/oracle/.env.example)); the default is `SOURCE=f1stream`. After editing it, run `sudo docker compose -f /opt/f1tracker/deploy/oracle/compose.yaml up -d`.
 
@@ -127,7 +127,7 @@ The **Deploy to Oracle Cloud** Action ([`.github/workflows/deploy-oracle.yml`](.
 |---|---|
 | `ORACLE_HOST` | The VM's public IP |
 | `ORACLE_SSH_KEY` | The full private key, including the `BEGIN` and `END` lines |
-| `ORACLE_USER` | Optional, defaults to `ubuntu` |
+| `ORACLE_USER` | `opc` on Oracle Linux; optional on Ubuntu (defaults to `ubuntu`) |
 
 Until `ORACLE_HOST` is set the Action skips the deploy. Lap history is kept in a Docker volume, so it survives restarts and redeploys. Keep a single instance, because state lives in memory.
 

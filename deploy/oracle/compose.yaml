@@ -25,7 +25,7 @@ services:
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,z  # z: lets the container read it under SELinux (Oracle Linux)
       - caddy_data:/data  # certificates; keep them so Let's Encrypt is not asked again on every deploy
       - caddy_config:/config
 
