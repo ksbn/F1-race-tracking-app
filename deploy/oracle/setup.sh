@@ -10,6 +10,8 @@ set -euo pipefail
 REPO="${REPO:-https://github.com/ksbn/F1-race-tracking-app.git}"
 APP_DIR="${APP_DIR:-/opt/f1tracker}"
 STACK="$APP_DIR/deploy/oracle"
+RELAY_SUBNET=172.30.0.0/24  # the stack's Docker network (compose.yaml); the home relay listens on its gateway
+RELAY_PORT=1080
 . /etc/os-release
 case "${ID:-}" in
   ubuntu|debian) OS=debian ;;
@@ -44,7 +46,8 @@ if [ "$OS" = debian ]; then
   # even when the VCN security list allows the port. Done before Docker is installed,
   # so the saved rules do not include Docker's own chains.
   changed=0
-  for rule in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 443"; do
+  # The last rule lets the app container reach the home relay tunnel on the Docker gateway.
+  for rule in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 443" "-s $RELAY_SUBNET -p tcp --dport $RELAY_PORT"; do
     # shellcheck disable=SC2086
     if ! sudo iptables -C INPUT $rule -j ACCEPT 2>/dev/null; then
       sudo iptables -I INPUT 1 $rule -j ACCEPT
@@ -81,6 +84,8 @@ else
   if command -v firewall-cmd >/dev/null && systemctl is-active --quiet firewalld; then
     sudo firewall-cmd --quiet --permanent --add-service=http --add-service=https
     sudo firewall-cmd --quiet --permanent --add-port=443/udp  # HTTP/3; firewall-cmd rejects ports and services in one call
+    # lets the app container reach the home relay tunnel on the Docker gateway
+    sudo firewall-cmd --quiet --permanent --add-rich-rule="rule family=ipv4 source address=$RELAY_SUBNET port port=$RELAY_PORT protocol=tcp accept"
     sudo firewall-cmd --quiet --reload
   fi
 fi
@@ -99,6 +104,17 @@ if ! command -v docker >/dev/null; then
   fi
 fi
 sudo systemctl enable --now docker
+
+echo "==> Allowing the home relay tunnel"
+# The home relay (deploy/home-relay/) opens a SOCKS tunnel that must listen on the Docker gateway, not only on
+# localhost, so the app container can use it. Its SSH key may only open that one tunnel (see authorized_keys).
+echo "GatewayPorts clientspecified" | sudo tee /etc/ssh/sshd_config.d/10-f1-relay.conf >/dev/null
+if ! sudo sshd -T 2>/dev/null | grep -qi '^gatewayports clientspecified'; then
+  # this sshd_config does not include sshd_config.d; set it in the main file instead
+  echo "GatewayPorts clientspecified" | sudo tee -a /etc/ssh/sshd_config >/dev/null
+fi
+sudo sshd -t
+sudo systemctl reload sshd 2>/dev/null || sudo systemctl reload ssh
 
 echo "==> Getting the code into $APP_DIR"
 if [ -d "$APP_DIR/.git" ]; then
@@ -123,8 +139,7 @@ fi
 domain="$(grep '^DOMAIN=' "$STACK/.env" | cut -d= -f2)"
 
 echo "==> Building and starting the app"
-sudo docker compose -f "$STACK/compose.yaml" up -d --build
-sudo docker image prune -f >/dev/null
+bash "$STACK/up.sh"
 
 echo
 echo "Done. Open https://$domain (the certificate can take a minute on first start)."

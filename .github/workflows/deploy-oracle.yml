@@ -47,8 +47,7 @@ jobs:
             cd /opt/f1tracker
             git fetch --quiet origin main
             git reset --quiet --hard origin/main
-            sudo docker compose -f deploy/oracle/compose.yaml up -d --build
-            sudo docker image prune -f >/dev/null'
+            bash deploy/oracle/up.sh'
 
       - name: Check the app answers
         if: steps.check.outputs.skip != 'true'
