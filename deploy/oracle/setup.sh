@@ -79,7 +79,8 @@ else
   echo "==> Opening ports 80 and 443 in the VM firewall"
   # Oracle Linux images run firewalld with only SSH open, even when the VCN security list allows the port.
   if command -v firewall-cmd >/dev/null && systemctl is-active --quiet firewalld; then
-    sudo firewall-cmd --quiet --permanent --add-service=http --add-service=https --add-port=443/udp
+    sudo firewall-cmd --quiet --permanent --add-service=http --add-service=https
+    sudo firewall-cmd --quiet --permanent --add-port=443/udp  # HTTP/3; firewall-cmd rejects ports and services in one call
     sudo firewall-cmd --quiet --reload
   fi
 fi
