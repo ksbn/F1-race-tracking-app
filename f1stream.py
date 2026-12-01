@@ -205,6 +205,9 @@ async def run(state, raw, broadcast, db, extra_outline=None, offline=None, onlin
             return
         if online:
             await online()
+        if status and feed.live() not in ("Live", "Suspended"):
+            status = None  # session over: its results are final, so a dropped relay is not worth an error
+
         state.update(rows=rows, cars=feed.cars, messages=feed.messages(), weather=feed.weather(), session=feed.session(),
                      replay=False, fallback=False, live=feed.live(), debug={"topics": feed.seen, "pos_sample": feed.sample, "error": feed.err}, has_outline=len(feed.outline) >= 400 or bool(extra_outline and extra_outline()), updated=time.strftime("%H:%M:%S"),
                      status=status or ("ok" if rows else "Connected to F1 live timing; waiting for a session"))
