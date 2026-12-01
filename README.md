@@ -28,7 +28,7 @@ Standings and the calendar come from [Jolpica-F1](https://github.com/jolpica/jol
 
 A background task reads the chosen source and keeps one shared in-memory state. It pushes that state to every browser over `/ws`. Laps are saved to SQLite for the charts.
 
-With the default source, if OpenF1 refuses access, the app replays the latest completed race from OpenF1, and if that is refused too, the bundled snapshot. Once the app falls back, it stays on the replay until it restarts. `SOURCE=f1stream` has no fallback.
+With the default source, if OpenF1 refuses access, the app replays the latest completed race from OpenF1, and if that is refused too, the bundled snapshot. Once the app falls back, it stays on the replay until it restarts. With `SOURCE=f1stream`, while the stream has no live data (F1 unreachable or no session running) the app replays the bundled snapshot and switches back as soon as live timing arrives.
 
 ## Run locally
 
@@ -156,7 +156,7 @@ The script:
 - sets `SOURCE=f1stream` and `F1_PROXY` in the VM's `.env` and restarts the app
 - installs a LaunchAgent that keeps the tunnel open, starts it at login and reconnects after sleep or network changes
 
-Live timing works while that Mac is awake and online. In **System Settings → Battery** (or **Energy**), allow it to stay awake on power when the display is off. The relay log is `~/Library/Logs/f1tracker-relay.log`; `bash deploy/home-relay/uninstall-macos.sh` removes it.
+Live timing works while that Mac is awake and online. When it is off, or no session is running, the site replays the latest race (labelled *Replay of latest race*) and switches to live timing by itself within about a minute of the relay connecting with a session on. So the Mac only has to be awake during sessions you want to follow live. In **System Settings → Battery** (or **Energy**), allow it to stay awake on power when the display is off. The relay log is `~/Library/Logs/f1tracker-relay.log`; `bash deploy/home-relay/uninstall-macos.sh` removes it.
 
 On an always-on Linux machine (for example a Raspberry Pi), create the key and authorize it the same way the script does, then keep this command running with systemd:
 

@@ -30,3 +30,27 @@ def test_live_badge_labels():
     assert f.live() == "Live"
     f.apply("SessionStatus", {"Status": "Finalized"})
     assert f.live() == "Finished"
+
+def test_replay_runs_until_live_timing_has_data(monkeypatch):
+    import asyncio, f1stream
+    calls = []
+
+    async def fake_stream(feed, push):
+        await push(status="F1 live stream unavailable (ConnectError); retrying")  # relay off
+        await push()  # connected, but no session running
+        feed.apply("DriverList", {"1": {"Tla": "VER"}})
+        feed.apply("TimingData", {"Lines": {"1": {"Position": "1"}}})
+        await push()  # live data arrives
+
+    async def offline(status): calls.append(("offline", status))
+    async def online(): calls.append(("online",))
+    async def broadcast(): pass
+
+    class DB:
+        def save_laps(self, *a): pass
+
+    monkeypatch.setattr(f1stream, "stream", fake_stream)
+    state = {}
+    asyncio.run(f1stream.run(state, {}, broadcast, DB(), offline=offline, online=online))
+    assert [c[0] for c in calls] == ["offline", "offline", "online"]
+    assert calls[1][1] == "no live session" and state["rows"][0]["code"] == "VER" and state["replay"] is False

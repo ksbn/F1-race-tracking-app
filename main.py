@@ -239,13 +239,31 @@ async def lifespan(app):
     db.init()
     if os.getenv("USE_SNAPSHOT"):
         use_snapshot()
+    replay = None  # f1stream only: replay of the latest race, shown while there is no live timing (e.g. home relay off)
     if os.getenv("SOURCE") == "f1stream":  # experimental: F1's own live timing stream
         import f1stream
-        task = asyncio.create_task(f1stream.run(state, _raw, broadcast, db, lambda: bool(circuit_file()) or (snap_matches() and bool(snap_file().get("location")))))
+
+        async def offline(status):
+            nonlocal replay
+            if replay is None and use_snapshot():
+                log.warning("F1 stream unavailable (%s); replaying the latest race until it connects", status)
+                replay = asyncio.create_task(poll_loop())
+
+        async def online():
+            nonlocal replay
+            if replay is not None:
+                replay.cancel()
+                replay = None
+                log.info("F1 stream connected; leaving the replay")
+
+        task = asyncio.create_task(f1stream.run(state, _raw, broadcast, db, lambda: bool(circuit_file()) or (snap_matches() and bool(snap_file().get("location"))),
+                                                offline, online))
     else:
         task = asyncio.create_task(poll_loop())
     yield
     task.cancel()
+    if replay is not None:
+        replay.cancel()
 
 
 app = FastAPI(title="F1 Live Tracker", lifespan=lifespan)
