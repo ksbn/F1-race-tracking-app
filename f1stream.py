@@ -192,12 +192,19 @@ async def stream(feed, push):
         delay = min(delay * 2, 60)
 
 
-async def run(state, raw, broadcast, db, extra_outline=None):
+async def run(state, raw, broadcast, db, extra_outline=None, offline=None, online=None):
+    """offline(reason) is called while there is no live timing to show (F1 unreachable, e.g. the home relay is off,
+    or no session running), so the app can show a replay meanwhile; online() is called before live data is shown."""
     feed, saved = Feed(), 0
 
     async def push(status=None):
         nonlocal saved
         rows = feed.rows()
+        if not rows and offline:  # nothing live to show: keep the replay running
+            await offline(status or "no live session")
+            return
+        if online:
+            await online()
         state.update(rows=rows, cars=feed.cars, messages=feed.messages(), weather=feed.weather(), session=feed.session(),
                      replay=False, fallback=False, live=feed.live(), debug={"topics": feed.seen, "pos_sample": feed.sample, "error": feed.err}, has_outline=len(feed.outline) >= 400 or bool(extra_outline and extra_outline()), updated=time.strftime("%H:%M:%S"),
                      status=status or ("ok" if rows else "Connected to F1 live timing; waiting for a session"))
