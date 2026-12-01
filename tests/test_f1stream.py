@@ -54,3 +54,28 @@ def test_replay_runs_until_live_timing_has_data(monkeypatch):
     asyncio.run(f1stream.run(state, {}, broadcast, DB(), offline=offline, online=online))
     assert [c[0] for c in calls] == ["offline", "offline", "online"]
     assert calls[1][1] == "no live session" and state["rows"][0]["code"] == "VER" and state["replay"] is False
+
+
+def test_dropped_relay_hides_error_only_after_session_ends(monkeypatch):
+    import asyncio, f1stream
+    seen = []
+
+    async def fake_stream(feed, push):
+        feed.apply("DriverList", {"1": {"Tla": "VER"}})
+        feed.apply("TimingData", {"Lines": {"1": {"Position": "1"}}})
+        feed.apply("SessionStatus", {"Status": "Started"})
+        await push(status="F1 live stream unavailable (ConnectError); retrying")
+        seen.append(state["status"])
+        feed.apply("SessionStatus", {"Status": "Finalized"})
+        await push(status="F1 live stream unavailable (ConnectError); retrying")
+        seen.append(state["status"])
+
+    async def broadcast(): pass
+
+    class DB:
+        def save_laps(self, *a): pass
+
+    monkeypatch.setattr(f1stream, "stream", fake_stream)
+    state = {}
+    asyncio.run(f1stream.run(state, {}, broadcast, DB()))
+    assert seen[0].startswith("F1 live stream unavailable") and seen[1] == "ok"
