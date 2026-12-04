@@ -79,3 +79,27 @@ def test_dropped_relay_hides_error_only_after_session_ends(monkeypatch):
     state = {}
     asyncio.run(f1stream.run(state, {}, broadcast, DB()))
     assert seen[0].startswith("F1 live stream unavailable") and seen[1] == "ok"
+
+
+def test_finished_session_laps_come_from_openf1(monkeypatch, tmp_path):
+    import asyncio, db, f1stream
+    monkeypatch.setattr(db, "PATH", str(tmp_path / "t.db"))
+    db.init()
+
+    async def fake_openf1(key):
+        return {1: [{"lap_number": n, "lap_duration": 90.0 + n} for n in range(2, 6)]}
+
+    async def fake_stream(feed, push):
+        feed.apply("SessionInfo", {"Key": 11430})
+        feed.apply("DriverList", {"1": {"Tla": "NOR"}})
+        feed.apply("TimingData", {"Lines": {"1": {"Position": "1", "NumberOfLaps": 30, "LastLapTime": {"Value": "2:12.522"}}}})
+        feed.apply("SessionStatus", {"Status": "Finalized"})
+        await push()
+        await push()  # the stream must not add its own (differently numbered) laps back
+
+    async def broadcast(): pass
+
+    monkeypatch.setattr(f1stream, "openf1_laps", fake_openf1)
+    monkeypatch.setattr(f1stream, "stream", fake_stream)
+    asyncio.run(f1stream.run({}, {}, broadcast, db))
+    assert db.laps(11430) == {1: [[2, 92.0], [3, 93.0], [4, 94.0], [5, 95.0]]}

@@ -6,6 +6,7 @@ BASE = "https://livetiming.formula1.com/signalrcore"
 HEADERS = {"User-Agent": "BestHTTP", "Accept-Encoding": "gzip,identity"}
 TOPICS = ["Heartbeat", "WeatherData", "TrackStatus", "SessionStatus", "DriverList", "RaceControlMessages",
           "SessionInfo", "LapCount", "TimingData", "TimingAppData", "Position.z"]
+OPENF1 = "https://api.openf1.org/v1"  # lap history after a session (free once it has ended; same session keys as F1)
 log = logging.getLogger("f1stream")
 # Optional SOCKS proxy for the F1 connection only, e.g. socks5://172.30.0.1:1080 (the home relay).
 # F1 refuses connections from cloud servers, so on a cloud VM the stream goes out through a home connection.
@@ -192,10 +193,39 @@ async def stream(feed, push):
         delay = min(delay * 2, 60)
 
 
+async def openf1_laps(key):
+    """Every lap of a finished session from OpenF1, as {driver: [{lap_number, lap_duration}]}, or None if not there yet."""
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"{OPENF1}/laps", params={"session_key": key})
+    if r.status_code != 200 or not isinstance(r.json(), list):
+        return None  # locked while another session is live, rate-limited, or not published yet: try again later
+    out: dict = {}
+    for l in r.json():
+        if l.get("lap_duration"):
+            out.setdefault(int(l["driver_number"]), []).append({"lap_number": l["lap_number"], "lap_duration": l["lap_duration"]})
+    return out or None
+
+
 async def run(state, raw, broadcast, db, extra_outline=None, offline=None, online=None):
     """offline(reason) is called while there is no live timing to show (F1 unreachable, e.g. the home relay is off,
     or no session running), so the app can show a replay meanwhile; online() is called before live data is shown."""
     feed, saved = Feed(), 0
+    filled, tried = set(), 0.0  # sessions whose laps came from OpenF1; time of the last attempt
+
+    async def backfill(key):
+        """The stream only sends laps while it is connected (e.g. not while the home relay was off), so once a session
+        has ended, take its full lap list from OpenF1 instead. It numbers laps differently, so it replaces ours."""
+        nonlocal tried
+        tried = time.time()
+        try:
+            laps = await openf1_laps(key)
+        except Exception as e:
+            log.warning("OpenF1 lap backfill for %s failed (%s)", key, type(e).__name__)
+            return
+        if laps and sum(map(len, laps.values())) >= sum(map(len, feed.laps.values())):
+            await asyncio.to_thread(db.replace_laps, key, laps)
+            filled.add(key)
+            log.info("lap history of session %s taken from OpenF1", key)
 
     async def push(status=None):
         nonlocal saved
@@ -207,14 +237,16 @@ async def run(state, raw, broadcast, db, extra_outline=None, offline=None, onlin
             await online()
         if status and feed.live() not in ("Live", "Suspended"):
             status = None  # session over: its results are final, so a dropped relay is not worth an error
-
         state.update(rows=rows, cars=feed.cars, messages=feed.messages(), weather=feed.weather(), session=feed.session(),
                      replay=False, fallback=False, live=feed.live(), debug={"topics": feed.seen, "pos_sample": feed.sample, "error": feed.err}, has_outline=len(feed.outline) >= 400 or bool(extra_outline and extra_outline()), updated=time.strftime("%H:%M:%S"),
                      status=status or ("ok" if rows else "Connected to F1 live timing; waiting for a session"))
         raw.update(outline=feed.outline, key=feed.key() or None)
-        if raw["key"] and time.time() - saved > 30 and feed.laps:
-            saved = time.time()
-            await asyncio.to_thread(db.save_laps, raw["key"], feed.lap_rows())
+        if raw["key"] and raw["key"] not in filled:
+            if feed.live() == "Finished" and time.time() - tried > 300:
+                await backfill(raw["key"])
+            if raw["key"] not in filled and time.time() - saved > 30 and feed.laps:
+                saved = time.time()
+                await asyncio.to_thread(db.save_laps, raw["key"], feed.lap_rows())
         await broadcast()
 
     state["status"] = "Connecting to F1 live timing..."
