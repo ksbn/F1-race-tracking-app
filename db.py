@@ -31,6 +31,11 @@ def save_laps(sk, by_driver):
         _q("INSERT OR REPLACE INTO laps VALUES(?,?,?,?)", rows, many=True)
 
 
+def replace_laps(sk, by_driver):
+    _q("DELETE FROM laps WHERE session_key=?", (sk,))
+    save_laps(sk, by_driver)
+
+
 def laps(sk):
     out = {}
     for d, lap, dur in _q("SELECT driver,lap,duration FROM laps WHERE session_key=? ORDER BY lap", (sk,), read=True):
